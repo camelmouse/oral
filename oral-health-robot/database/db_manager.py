@@ -41,10 +41,17 @@ def init_db():
             file_path TEXT NOT NULL,
             features BLOB,
             keypoints BLOB,
+            embedding BLOB,
             date_added TEXT DEFAULT (datetime('now','localtime')),
             FOREIGN KEY (condition_id) REFERENCES conditions(id) ON DELETE CASCADE
         )
     """)
+
+    # 迁移旧表：添加 embedding 列（如果不存在）
+    try:
+        cursor.execute("ALTER TABLE images ADD COLUMN embedding BLOB")
+    except sqlite3.OperationalError:
+        pass  # 列已存在
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS diagnosis_history (
@@ -174,13 +181,29 @@ def delete_condition(condition_id):
 
 # ========== Images 增删改查 ==========
 
-def add_image(condition_id, file_path, features_blob, keypoints_blob):
-    """添加图片及其特征到数据库"""
+def serialize_embedding(embedding_array):
+    """将numpy embedding向量序列化为BLOB"""
+    if embedding_array is None:
+        return None
+    return pickle.dumps(embedding_array)
+
+
+def deserialize_embedding(blob):
+    """从BLOB反序列化embedding向量"""
+    if blob is None:
+        return None
+    return pickle.loads(blob)
+
+
+def add_image(condition_id, file_path, features_blob=None, keypoints_blob=None,
+              embedding_blob=None):
+    """添加图片及其特征/embedding到数据库"""
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute(
-        "INSERT INTO images (condition_id, file_path, features, keypoints) VALUES (?, ?, ?, ?)",
-        (condition_id, file_path, features_blob, keypoints_blob)
+        "INSERT INTO images (condition_id, file_path, features, keypoints, embedding) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (condition_id, file_path, features_blob, keypoints_blob, embedding_blob)
     )
     conn.commit()
     img_id = cursor.lastrowid
@@ -193,7 +216,22 @@ def get_images_by_condition(condition_id):
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT id, condition_id, file_path, features, keypoints, date_added FROM images WHERE condition_id = ?",
+        "SELECT id, condition_id, file_path, features, keypoints, embedding, date_added "
+        "FROM images WHERE condition_id = ?",
+        (condition_id,)
+    )
+    rows = cursor.fetchall()
+    conn.close()
+    return rows
+
+
+def get_embeddings_by_condition(condition_id):
+    """获取某个类别下所有有embedding的图片"""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT id, embedding FROM images "
+        "WHERE condition_id = ? AND embedding IS NOT NULL",
         (condition_id,)
     )
     rows = cursor.fetchall()
@@ -206,7 +244,8 @@ def get_all_images():
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute(
-        "SELECT id, condition_id, file_path, features, keypoints, date_added FROM images"
+        "SELECT id, condition_id, file_path, features, keypoints, embedding, date_added "
+        "FROM images"
     )
     rows = cursor.fetchall()
     conn.close()

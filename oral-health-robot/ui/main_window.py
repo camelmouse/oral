@@ -4,9 +4,11 @@
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, scrolledtext
 import os
+import threading
 from PIL import Image, ImageTk
 from config import IMAGE_DISPLAY_SIZE
 from engine.diagnosis import diagnose
+from engine.ai_classifier import get_classifier
 from database import db_manager
 from ui.admin_window import AdminWindow
 
@@ -16,12 +18,13 @@ class MainWindow:
 
     def __init__(self):
         self.window = tk.Tk()
-        self.window.title("口腔科普机器人 - 诊断系统")
+        self.window.title("口腔科普机器人 - AI诊断系统")
         self.window.geometry("1100x750")
         self.window.minsize(900, 600)
 
         self._current_image_path = None
         self._build_ui()
+        self._preload_model()
 
     def _build_ui(self):
         # 顶部工具栏
@@ -30,6 +33,9 @@ class MainWindow:
 
         ttk.Label(toolbar, text="口腔科普机器人",
                   font=("Microsoft YaHei", 16, "bold")).pack(side=tk.LEFT)
+
+        self.model_status_label = ttk.Label(toolbar, text="", foreground="gray")
+        self.model_status_label.pack(side=tk.LEFT, padx=(20, 0))
 
         ttk.Button(toolbar, text="管理后台", command=self._open_admin).pack(side=tk.RIGHT, padx=5)
         ttk.Button(toolbar, text="查看历史", command=self._show_history).pack(side=tk.RIGHT, padx=5)
@@ -86,6 +92,21 @@ class MainWindow:
         self.alternatives_text = scrolledtext.ScrolledText(right_frame, height=6, wrap=tk.WORD,
                                                            state=tk.DISABLED)
         self.alternatives_text.pack(fill=tk.X)
+
+    def _preload_model(self):
+        """后台预加载AI模型"""
+        self.model_status_label.configure(text="AI模型加载中...", foreground="orange")
+
+        def load_model():
+            classifier = get_classifier()
+            if classifier.load():
+                self.window.after(0, lambda: self.model_status_label.configure(
+                    text="AI模型就绪", foreground="green"))
+            else:
+                self.window.after(0, lambda: self.model_status_label.configure(
+                    text="AI模型未加载（将使用备用方案）", foreground="red"))
+
+        threading.Thread(target=load_model, daemon=True).start()
 
     def _display_placeholder(self):
         try:
@@ -160,7 +181,7 @@ class MainWindow:
             foreground="#2e7d32"
         )
         self.confidence_label.configure(
-            text=f"匹配置信度：{best_result.confidence:.1%}   |   匹配特征点数：{best_result.match_count}"
+            text=f"AI诊断置信度：{best_result.confidence:.1%}   |   数据库参考匹配：{best_result.match_count} 张"
         )
         self._set_text(self.content_text, best_result.educational_content)
 

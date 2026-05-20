@@ -7,8 +7,8 @@ import os
 import shutil
 from config import IMAGE_DIR
 from database import db_manager
-from engine.feature_matcher import extract_features
-from database.db_manager import serialize_features
+from engine.ai_classifier import get_classifier
+from database.db_manager import serialize_features, serialize_embedding
 
 
 class AdminWindow:
@@ -219,6 +219,10 @@ class AdminWindow:
         failed = 0
         error_details = []
 
+        # 尝试加载AI分类器用于提取embedding
+        classifier = get_classifier()
+        ai_available = classifier.is_loaded or classifier.load()
+
         for fpath in files:
             fname = os.path.basename(fpath)
             dest = None
@@ -239,29 +243,28 @@ class AdminWindow:
                     failed += 1
                     continue
 
-                # 提取特征
+                # 提取AI embedding（主要特征）
+                embedding_blob = None
+                if ai_available:
+                    embedding = classifier.extract_embedding(dest)
+                    if embedding is not None:
+                        embedding_blob = serialize_embedding(embedding)
+
+                if embedding_blob is None and not ai_available:
+                    error_details.append(f"{fname}: AI模型未加载，无法提取特征")
+                    failed += 1
+                    continue
+
+                # 同时提取ORB特征作为备用
+                from engine.feature_matcher import extract_features
                 kp, desc = extract_features(dest)
-                if desc is None:
-                    os.remove(dest)
-                    error_details.append(f"{fname}: 无法提取特征（图片可能过于模糊/平滑，或格式不支持）")
-                    failed += 1
-                    continue
+                features_blob, kp_blob = None, None
+                if desc is not None and len(desc) >= 5:
+                    features_blob, kp_blob = serialize_features(desc, kp)
 
-                if len(desc) < 5:
-                    os.remove(dest)
-                    error_details.append(f"{fname}: 特征点过少({len(desc)}个)，需要更清晰的图片")
-                    failed += 1
-                    continue
-
-                features_blob, kp_blob = serialize_features(desc, kp)
-                if features_blob is None:
-                    os.remove(dest)
-                    error_details.append(f"{fname}: 特征序列化失败")
-                    failed += 1
-                    continue
-
-                # 存入数据库
-                db_manager.add_image(cond_id, dest, features_blob, kp_blob)
+                # 存入数据库（embedding为主，ORB为备用）
+                db_manager.add_image(cond_id, dest, features_blob, kp_blob,
+                                     embedding_blob)
                 imported += 1
             except Exception as e:
                 if dest and os.path.exists(dest):
